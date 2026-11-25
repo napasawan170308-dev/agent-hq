@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <title>AI Office V2.1"</title>
+  <style>
+    
+body {
+    margin: 0;
+    background: #211a16;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    overflow: hidden;
+}
+canvas {
+    background: #a87950;
+    border: 6px solid #573923;
+    width: min(96vw, 960px);
+    height: auto;
+    max-height: 96vh;
+    image-rendering: pixelated;
+}
+
+  </style>
+</head>
+<body>
+  <canvas id="office" width="800" height="500"></canvas>
+
+  <script>
+  const canvas = document.getElementById("office");
+  const ctx = canvas.getContext("2d");
+
+  
+const TILE = 32;
+
+const COLS = 30;
+const ROWS = 20;
+
+// สร้างพื้นสำนักงานเริ่มต้น
+const map = Array.from(
+    { length: ROWS },
+    () => Array(COLS).fill(".")
+);
+
+// สร้างกำแพงรอบสำนักงาน
+for (let c = 0; c < COLS; c++) {
+    map[0][c] = "#";
+    map[ROWS - 1][c] = "#";
+}
+
+for (let r = 0; r < ROWS; r++) {
+    map[r][0] = "#";
+    map[r][COLS - 1] = "#";
+}
+
+// ผนังแบ่งห้องด้านบนและด้านล่าง
+for (let r = 1; r <= 7; r++) {
+    map[r][14] = "#";
+}
+
+for (let r = 13; r <= 18; r++) {
+    map[r][14] = "#";
+}
+
+// ผนังระหว่างห้องกับพื้นที่ส่วนกลาง
+// เว้นช่องสำหรับประตู
+for (let c = 1; c < 29; c++) {
+    if (c !== 7 && c !== 22) {
+        map[8][c] = "#";
+        map[12][c] = "#";
+    }
+}
+
+// ฟังก์ชันสร้างเฟอร์นิเจอร์ลงในแผนที่
+function placeFurniture(col, row, width, height, type) {
+    for (let y = row; y < row + height; y++) {
+        for (let x = col; x < col + width; x++) {
+            map[y][x] = type;
+        }
+    }
+}
+
+// โต๊ะไม้ของ PM
+placeFurniture(4, 3, 2, 2, "D");
+
+// โต๊ะไม้ของ Researcher
+placeFurniture(20, 3, 2, 2, "D");
+
+// โต๊ะไม้ของ Developer
+placeFurniture(4, 14, 2, 2, "D");
+
+// โต๊ะไม้ของ QA
+placeFurniture(20, 14, 2, 2, "D");
+
+// กำหนดขนาด Canvas
+canvas.width = COLS * TILE;
+canvas.height = ROWS * TILE;
+canvas.height = ROWS * TILE;
+
+    // ===== Pixel art sprite (กริด 12x16 พิกเซล) =====
+  // H=ผม S=ผิว E=ตา T=เสื้อ P=กางเกง B=รองเท้า .=โปร่งใส
+  const headDown = [
+    "...HHHHHH...",
+    "..HHHHHHHH..",
+    "..HSSSSSSH..",
+    "..SSESSESS..",
+    "..SSSSSSSS..",
+    "...SSSSSS...",
+    "....SSSS....",
+  ];
+  const headUp = [
+    "...HHHHHH...",
+    "..HHHHHHHH..",
+    "..HHHHHHHH..",
+    "..HHHHHHHH..",
+    "..HHHHHHHH..",
+    "...HHHHHH...",
+    "....SSSS....",
+  ];
+  const headSide = [   // หันซ้าย (ขวาใช้การกลับด้าน)
+    "...HHHHHH...",
+    "..HHHHHHHH..",
+    "..SSSHHHHH..",
+    "..SESHHHHH..",
+    "..SSSSHHH...",
+    "...SSSSS....",
+    "....SSSS....",
+  ];
+  const body = [
+    "..TTTTTTTT..",
+    ".TTTTTTTTTT.",
+    ".STTTTTTTTS.",
+    ".STTTTTTTTS.",
+    "..TTTTTTTT..",
+    "..PPPPPPPP..",
+    "..PPP..PPP..",
+    "..PPP..PPP..",
+    "..BBB..BBB..",
+  ];
+    // ท่าขา 3 แบบ: ยืน / ก้าวกว้าง / ขาชิด (เดินคือสลับกว้าง-ชิด)
+  const legFrames = [
+    ["..PPP..PPP..", "..PPP..PPP..", "..BBB..BBB.."],
+    [".PPP....PPP.", ".PPP....PPP.", ".BBB....BBB."],
+    ["...PPPPPP...", "...PPPPPP...", "...BBBBBB..."],
+  ];
+  // สร้างชุดสีจากสีเสื้อ (ทำให้ตัวละครแต่ละคนสีต่างกันได้)
+  function makePalette(shirt, hair = "#3b2a1a") {
+    return { H: hair, S: "#f1c27d", E: "#000000", T: shirt, P: "#1f2937", B: "#111827" };
+  }
+
+  function drawSprite(rows, pal, x, y, scale, flip) {
+    const w = rows[0].length;
+    for (let r = 0; r < rows.length; r++) {
+      for (let c = 0; c < w; c++) {
+        const ch = rows[r][c];
+        if (ch === "." || !pal[ch]) continue;
+        const cc = flip ? w - 1 - c : c;
+        ctx.fillStyle = pal[ch];
+        ctx.fillRect(x + cc * scale, y + r * scale, scale, scale);
+      }
+    }
+  }
+    function drawPerson(x, y, facing, pal, frame = 0) {
+
+    // 1. เงาใต้ตัวละคร
+    ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
+    ctx.fillRect(x + 4, y + 29, 16, 3);
+
+    // 2. เลือกทิศทางศีรษะ
+    const head =
+        facing === "up" ? headUp :
+        facing === "down" ? headDown :
+        headSide;
+
+    // 3. เลือกท่าเดิน
+    const safeFrame = frame % legFrames.length;
+
+    // 4. รวมส่วนหัว ลำตัว และขา
+    const rows = [
+        ...head,
+        ...body.slice(0, 6),
+        ...legFrames[safeFrame]
+    ];
+
+    // 5. วาดตัวละคร
+    drawSprite(
+        rows,
+        pal,
+        Math.round(x),
+        Math.round(y),
+        2,
+        facing === "right"
+    );
+}
+
+  const playerPal = makePalette("#2563eb", "#38251b"); //สีเสื้อCEO
+
+  // agent: id ต้องตรงกับชื่อ agent ใน Python ภายหลัง
+const agents = [
+    {
+        id: "pm",
+        name: "Planner",
+        col: 5,
+        row: 6,
+        deskCol: 4,
+        deskRow: 3,
+        status: "idle",
+        pal: makePalette("#a855f7")
+    },
+    {
+        id: "researcher",
+        name: "Researcher",
+        col: 21,
+        row: 6,
+        deskCol: 20,
+        deskRow: 3,
+        status: "idle",
+        pal: makePalette("#f59e0b")
+    },
+    {
+        id: "developer",
+        name: "Developer",
+        col: 5,
+        row: 17,
+        deskCol: 4,
+        deskRow: 14,
+        status: "idle",
+        pal: makePalette("#ef4444")
+    },
+    {
+        id: "qa",
+        name: "QA",
+        col: 21,
+        row: 17,
+        deskCol: 20,
+        deskRow: 14,
+        status: "idle",
+        pal: makePalette("#14b8a6")
+    },
+];
+
+    const statusColor = { idle: "#9ca3af", working: "#22c55e", error: "#ef4444" };
+
+  // [แก้ตัวละคร 1] เพิ่ม facing
+    const player = { x: 12 * TILE, y: 10 * TILE, size: 24, speed: 3,
+                   facing: "down", walkTimer: 0, frame: 0 };
+
+  const keys = {};
+  window.addEventListener("keydown", (e) => {
+    const k = e.key.toLowerCase();
+    keys[k] = true;
+    // กด 1-4 เพื่อสลับสถานะ agent
+        if (["1", "2", "3", "4"].includes(k)) {
+      const a = agents[Number(k) - 1];
+      const order = ["idle", "working", "error"];
+      a.status = order[(order.indexOf(a.status) + 1) % order.length];
+    }
+  });
+  window.addEventListener("keyup", (e) => keys[e.key.toLowerCase()] = false);
+
+  // เช็กว่าตำแหน่งนี้ชนกำแพง/โต๊ะไหม (ดูจาก 4 มุมของตัวละคร)
+  function isBlocked(x, y, size) {
+    const corners = [
+      [x, y], [x + size - 1, y],
+      [x, y + size - 1], [x + size - 1, y + size - 1],
+    ];
+    return corners.some(([cx, cy]) => {
+      const col = Math.floor(cx / TILE);
+      const row = Math.floor(cy / TILE);
+      const line = map[row];
+      return !line || line[col] !== ".";
+    });
+  }
+
+  function update() {
+    let dx = 0, dy = 0;
+    if (keys["arrowleft"]  || keys["a"]) dx -= player.speed;
+    if (keys["arrowright"] || keys["d"]) dx += player.speed;
+    if (keys["arrowup"]    || keys["w"]) dy -= player.speed;
+    if (keys["arrowdown"]  || keys["s"]) dy += player.speed;
+
+    // [แก้ตัวละคร 2] จำทิศที่หัน
+    if (dx < 0) player.facing = "left";
+    if (dx > 0) player.facing = "right";
+    if (dy < 0) player.facing = "up";
+    if (dy > 0) player.facing = "down";
+
+    // ขยับทีละแกน เพื่อให้เดินไถลไปตามกำแพงได้
+    if (!isBlocked(player.x + dx, player.y, player.size)) player.x += dx;
+    if (!isBlocked(player.x, player.y + dy, player.size)) player.y += dy;
+
+        // จังหวะเดิน: ถ้ากำลังขยับ ให้สลับท่าขาทุก 8 เฟรม
+    if (dx !== 0 || dy !== 0) {
+      player.walkTimer++;
+      player.frame = Math.floor(player.walkTimer / 8) % 2 === 0 ? 1 : 2;
+    } else {
+      player.walkTimer = 0;
+      player.frame = 0;
+    }
+  }
+
+  // [แก้ตัวละคร 3] ฟังก์ชันวาดตัวละคร
+  function drawCharacter(x, y, facing, shirt) {
+    // หัว
+    ctx.fillStyle = "#f1c27d";
+    ctx.fillRect(x + 6, y + 2, 12, 10);
+    // ผม (ตอนหันหลังเป็นผมเกือบทั้งหัว)
+    ctx.fillStyle = "#3b2a1a";
+    ctx.fillRect(x + 6, y + 2, 12, facing === "up" ? 8 : 4);
+    // ตา (ไม่มีตอนหันหลัง)
+    ctx.fillStyle = "black";
+    if (facing === "down") { ctx.fillRect(x + 9, y + 7, 2, 2); ctx.fillRect(x + 14, y + 7, 2, 2); }
+    if (facing === "left")  ctx.fillRect(x + 8, y + 7, 2, 2);
+    if (facing === "right") ctx.fillRect(x + 15, y + 7, 2, 2);
+    // ตัวและขา
+    ctx.fillStyle = shirt;
+    ctx.fillRect(x + 4, y + 12, 16, 8);
+    ctx.fillStyle = "#1f2937";
+    ctx.fillRect(x + 6, y + 20, 5, 4);
+    ctx.fillRect(x + 13, y + 20, 5, 4);
+  }
+  // ===================================
+  // AGENT HQ - PIXEL ART FLOOR
+  // ===================================
+
+function drawFloorTile(c, r) {
+    const x = c * TILE;
+    const y = r * TILE;
+
+    // สีพื้นหลัก
+    ctx.fillStyle = "#98704f";
+    ctx.fillRect(x, y, TILE, TILE);
+
+    // ลายไม้แผ่นบน
+    ctx.fillStyle = (r + c) % 2 === 0
+        ? "#a77b55"
+        : "#9d734f";
+
+    ctx.fillRect(x + 1, y + 1, 30, 14);
+
+    // ลายไม้แผ่นล่าง
+    ctx.fillStyle = (r + c) % 2 === 0
+        ? "#916745"
+        : "#a77b55";
+
+    ctx.fillRect(x + 1, y + 17, 30, 14);
+
+    // รอยต่อไม้
+    ctx.fillStyle = "#765338";
+    ctx.fillRect(x, y + 15, 32, 2);
+
+    // รอยต่อระหว่างแผ่นไม้
+    const seamX = (c % 2 === 0) ? 10 : 23;
+
+    ctx.fillRect(x + seamX, y + 1, 1, 14);
+    ctx.fillRect(x + (32 - seamX), y + 17, 1, 14);
+
+    // รายละเอียดเล็ก ๆ
+    ctx.fillStyle = "#bd9169";
+    ctx.fillRect(x + 4, y + 5, 5, 1);
+    ctx.fillRect(x + 20, y + 23, 7, 1);
+}
+
+  function draw() {
+ 
+// ===================================
+// DRAW OFFICE MAP V2
+// ===================================
+
+for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+
+        const t = map[r][c];
+        const x = c * TILE;
+        const y = r * TILE;
+
+        if (t === "#") {
+
+            // ผนังไม้สีเข้ม
+            ctx.fillStyle = "#70462e";
+            ctx.fillRect(x, y, TILE, TILE);
+
+            ctx.fillStyle = "#9a704e";
+            ctx.fillRect(x + 2, y + 2, 28, 5);
+
+            ctx.fillStyle = "#573923";
+            ctx.fillRect(x, y + 28, TILE, 4);
+
+        } else if (t === "D") {
+
+            // โต๊ะไม้
+            ctx.fillStyle = "#684329";
+            ctx.fillRect(x, y, TILE, TILE);
+
+            ctx.fillStyle = "#a87950";
+            ctx.fillRect(x + 3, y + 3, 26, 26);
+
+            ctx.fillStyle = "#c39161";
+            ctx.fillRect(x + 5, y + 5, 22, 3);
+
+        } else {
+
+            // พื้นไม้เดิม
+            drawFloorTile(c, r);
+        }
+    }
+}
+
+// ===================================
+// DRAW AGENT WORKSTATIONS
+// ===================================
+
+for (const a of agents) {
+
+    const x = a.deskCol * TILE;
+    const y = a.deskRow * TILE;
+
+    // จอคอมพิวเตอร์
+    let screen = "#263548";
+
+    const blink = Math.floor(Date.now() / 300) % 2 === 0;
+
+    if (a.status === "working") {
+        screen = blink ? "#22c55e" : "#86efac";
+    }
+
+    if (a.status === "error") {
+        screen = blink ? "#ef4444" : "#7f1d1d";
+    }
+
+    // ขาตั้งจอ
+    ctx.fillStyle = "#573923";
+    ctx.fillRect(x + 23, y + 19, 18, 5);
+
+    // จอ
+    ctx.fillStyle = "#30251e";
+    ctx.fillRect(x + 23, y + 4, 18, 14);
+
+    ctx.fillStyle = screen;
+    ctx.fillRect(x + 25, y + 6, 14, 10);
+
+    // ตำแหน่งตัวละคร
+    const cx = a.col * TILE + TILE / 2;
+    const cy = a.row * TILE - 6;
+
+    drawPerson(
+        cx - 12,
+        cy,
+        "up",
+        a.pal
+    );
+
+    // ชื่อ Agent
+    ctx.textAlign = "center";
+    ctx.font = "bold 12px sans-serif";
+    ctx.fillStyle = "#fff0d6";
+    ctx.fillText(a.name, cx, cy - 9);
+
+    // สถานะ
+    ctx.font = "11px sans-serif";
+    ctx.fillStyle = statusColor[a.status];
+    ctx.fillText(a.status.toUpperCase(), cx, cy + 35);
+}
+
+// ===================================
+// DRAW CEO
+// ===================================
+
+drawPerson(
+    player.x, player.y - 8, player.facing, playerPal, player.frame
+);
+}
+  function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+  }
+  loop();
+</script>
+
+</body>
+</html>
