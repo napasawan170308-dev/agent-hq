@@ -94,13 +94,32 @@ placeFurniture(4, 14, 2, 2, "D");
 // โต๊ะไม้ของ QA
 placeFurniture(20, 14, 2, 2, "D");
 
+// ===================================
+// OFFICE CHAIRS
+// ===================================
+
+// เก้าอี้ PM
+placeFurniture(4, 5, 1, 1, "C");
+
+// เก้าอี้ Researcher
+placeFurniture(20, 5, 1, 1, "C");
+
+// เก้าอี้ Developer
+placeFurniture(4, 16, 1, 1, "C");
+
+// เก้าอี้ QA
+placeFurniture(20, 16, 1, 1, "C");
+// ===================================
+// CENTRAL LOUNGE - SOFA
+// ===================================
+
+// โซฟาพื้นที่ส่วนกลาง
+placeFurniture(10, 9, 3, 1, "S");
 // กำหนดขนาด Canvas
 canvas.width = COLS * TILE;
 canvas.height = ROWS * TILE;
-canvas.height = ROWS * TILE;
-
-    // ===== Pixel art sprite (กริด 12x16 พิกเซล) =====
-  // H=ผม S=ผิว E=ตา T=เสื้อ P=กางเกง B=รองเท้า .=โปร่งใส
+// ===== Pixel art sprite (กริด 12x16 พิกเซล) =====
+// H=ผม S=ผิว E=ตา T=เสื้อ P=กางเกง B=รองเท้า .=โปร่งใส
   const headDown = [
     "...HHHHHH...",
     "..HHHHHHHH..",
@@ -145,7 +164,7 @@ canvas.height = ROWS * TILE;
     [".PPP....PPP.", ".PPP....PPP.", ".BBB....BBB."],
     ["...PPPPPP...", "...PPPPPP...", "...BBBBBB..."],
   ];
-  // สร้างชุดสีจากสีเสื้อ (ทำให้ตัวละครแต่ละคนสีต่างกันได้)
+  // สีเสื้อ (ทำให้ตัวละครแต่ละคนสีต่างกันได้)
   function makePalette(shirt, hair = "#3b2a1a") {
     return { H: hair, S: "#f1c27d", E: "#000000", T: shirt, P: "#1f2937", B: "#111827" };
   }
@@ -196,24 +215,23 @@ canvas.height = ROWS * TILE;
 }
 
   const playerPal = makePalette("#2563eb", "#38251b"); //สีเสื้อCEO
+  const agents = [
 
-  // agent: id ต้องตรงกับชื่อ agent ใน Python ภายหลัง
-const agents = [
-    {
-        id: "pm",
-        name: "Planner",
-        col: 5,
-        row: 6,
-        deskCol: 4,
-        deskRow: 3,
-        status: "idle",
-        pal: makePalette("#a855f7")
+   {
+      id: "pm",
+      name: "Planner",
+      col: 4,
+      row: 5,
+      deskCol: 4,
+      deskRow: 3,
+      status: "idle",
+      pal: makePalette("#a855f7")
     },
     {
-        id: "researcher",
-        name: "Researcher",
-        col: 21,
-        row: 6,
+      id: "researcher",
+      name: "Researcher",
+        col: 20,
+        row: 5,
         deskCol: 20,
         deskRow: 3,
         status: "idle",
@@ -222,8 +240,8 @@ const agents = [
     {
         id: "developer",
         name: "Developer",
-        col: 5,
-        row: 17,
+        col: 4,
+        row: 16,
         deskCol: 4,
         deskRow: 14,
         status: "idle",
@@ -232,8 +250,8 @@ const agents = [
     {
         id: "qa",
         name: "QA",
-        col: 21,
-        row: 17,
+        col: 20,
+        row: 16,
         deskCol: 20,
         deskRow: 14,
         status: "idle",
@@ -246,6 +264,43 @@ const agents = [
   // [แก้ตัวละคร 1] เพิ่ม facing
     const player = { x: 12 * TILE, y: 10 * TILE, size: 24, speed: 3,
                    facing: "down", walkTimer: 0, frame: 0 };
+
+  // ===== เชื่อมต่อเซิร์ฟเวอร์ (FastAPI) =====
+  const API = "http://127.0.0.1:8000";
+  let serverOnline = false;
+
+ // ดึงสถานะจากเซิร์ฟเวอร์ แล้วอัปเดต agent ในเกม
+  async function syncFromServer() {
+    try {
+      const res = await fetch(`${API}/agents`);
+      const data = await res.json();
+      for (const item of data) {
+        const a = agents.find((x) => x.id === item.id);
+        if (a) a.status = item.status;
+      }
+      serverOnline = true;
+    } catch (e) {
+      serverOnline = false;
+    }
+  } 
+  syncFromServer();
+  setInterval(syncFromServer, 1000);   // ถามเซิร์ฟเวอร์ทุก 1 วินาที
+
+  // สลับสถานะ: ออนไลน์ -> ให้เซิร์ฟเวอร์สลับ / ออฟไลน์ -> สลับในเกมเอง
+  async function cycleStatus(a) {
+    if (serverOnline) {
+      try {
+        const res = await fetch(`${API}/agents/${a.id}/next`, { method: "POST" });
+        const data = await res.json();
+        a.status = data.status;
+        return;
+      } catch (e) {
+        serverOnline = false;
+      }
+    }
+    const order = ["idle", "working", "error"];
+    a.status = order[(order.indexOf(a.status) + 1) % order.length];
+  }
 
   const keys = {};
   window.addEventListener("keydown", (e) => {
@@ -260,7 +315,7 @@ const agents = [
   });
   window.addEventListener("keyup", (e) => keys[e.key.toLowerCase()] = false);
 
-  // เช็กว่าตำแหน่งนี้ชนกำแพง/โต๊ะไหม (ดูจาก 4 มุมของตัวละคร)
+  // ตรวจสอบว่าตำแหน่งนี้ชนกำแพง/โต๊ะไหม (ดูจาก 4 มุมของตัวละคร)
   function isBlocked(x, y, size) {
     const corners = [
       [x, y], [x + size - 1, y],
@@ -300,8 +355,7 @@ const agents = [
       player.frame = 0;
     }
   }
-
-  // [แก้ตัวละคร 3] ฟังก์ชันวาดตัวละคร
+  //ฟังก์ชันวาดตัวละคร
   function drawCharacter(x, y, facing, shirt) {
     // หัว
     ctx.fillStyle = "#f1c27d";
@@ -328,6 +382,9 @@ const agents = [
 function drawFloorTile(c, r) {
     const x = c * TILE;
     const y = r * TILE;
+    // ===================================
+    // WOODEN FLOOR
+    // ===================================
 
     // สีพื้นหลัก
     ctx.fillStyle = "#98704f";
@@ -400,6 +457,68 @@ for (let r = 0; r < ROWS; r++) {
             ctx.fillStyle = "#c39161";
             ctx.fillRect(x + 5, y + 5, 22, 3);
 
+      } else if (t === "C") {
+
+       // เงาเก้าอี้
+      ctx.fillStyle = "rgba(0,0,0,0.25)";
+      ctx.fillRect(x + 6, y + 24, 21, 4);
+
+      // พนักพิงเก้าอี้
+      ctx.fillStyle = "#573923";
+      ctx.fillRect(x + 7, y + 3, 18, 8);
+
+      ctx.fillStyle = "#9b6743";
+      ctx.fillRect(x + 9, y + 4, 14, 5);
+
+      // ที่นั่ง
+      ctx.fillStyle = "#70462e";
+      ctx.fillRect(x + 5, y + 11, 22, 13);
+
+      ctx.fillStyle = "#b17a50";
+      ctx.fillRect(x + 8, y + 13, 16, 8);
+
+      // ขอบที่นั่ง
+      ctx.fillStyle = "#573923";
+      ctx.fillRect(x + 5, y + 22, 22, 3);
+
+      // ขาเก้าอี้
+      ctx.fillStyle = "#3d2a20";
+      ctx.fillRect(x + 7, y + 25, 4, 4);
+      ctx.fillRect(x + 21, y + 25, 4, 4);
+         } else if (t === "S") {
+
+            // วาดพื้นและพรมใต้โซฟา
+            drawFloorTile(c, r);
+
+            // เงาใต้โซฟา
+            ctx.fillStyle = "rgba(0,0,0,0.3)";
+            ctx.fillRect(x + 3, y + 25, 26, 5);
+
+            // ฐานโซฟา
+            ctx.fillStyle = "#573923";
+            ctx.fillRect(x + 2, y + 9, 28, 19);
+
+            // ตัวโซฟา
+            ctx.fillStyle = "#805039";
+            ctx.fillRect(x + 3, y + 5, 26, 20);
+
+            // เบาะนั่ง
+            ctx.fillStyle = "#b17a50";
+            ctx.fillRect(x + 5, y + 12, 22, 10);
+
+            // พนักพิง
+            ctx.fillStyle = "#70462e";
+            ctx.fillRect(x + 4, y + 3, 24, 9);
+
+            // รายละเอียดพนักพิง
+            ctx.fillStyle = "#c39161";
+            ctx.fillRect(x + 7, y + 5, 18, 2);
+
+            // ขาโซฟา
+            ctx.fillStyle = "#3d2a20";
+            ctx.fillRect(x + 5, y + 27, 4, 3);
+            ctx.fillRect(x + 23, y + 27, 4, 3);
+
         } else {
 
             // พื้นไม้เดิม
@@ -462,7 +581,7 @@ for (const a of agents) {
     ctx.font = "11px sans-serif";
     ctx.fillStyle = statusColor[a.status];
     ctx.fillText(a.status.toUpperCase(), cx, cy + 35);
-}
+  }
 
 // ===================================
 // DRAW CEO
@@ -471,6 +590,13 @@ for (const a of agents) {
 drawPerson(
     player.x, player.y - 8, player.facing, playerPal, player.frame
 );
+// ป้ายเตือนเมื่อเซิร์ฟเวอร์ปิดอยู่
+if (!serverOnline) {
+    ctx.fillStyle = "#ef4444";
+    ctx.font = "bold 14px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText("Server offline (demo mode)", 44, 30);
+}
 }
   function loop() {
     update();
