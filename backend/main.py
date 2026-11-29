@@ -1,5 +1,9 @@
-from pydantic import BaseModel
-from fastapi import FastAPI, HTTPException
+import asyncio
+import time
+
+import httpx
+
+from fastapi import BackgroundTasks,FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI(title="AGENT HQ")
@@ -23,12 +27,20 @@ agents = [
     {"id": "qa",         "name": "QA",         "status": "idle"},
 ]
 
+
+
+PIPELINE = [
+    ("pm","วางแผนงาน"),
+    ("researcher","ค้นคว้าข้อมูล"),
+    ("developer","เขียนโค้ด"),
+    ("qa","ตรวจสอบคุณภาพ"),
+]
+
+log = []
+busy = False
+
 tasks = []
-class TaskCreate(BaseModel):
-    title: str
-    description: str = ""
-    assigned_to: str
-    status: str = "todo"
+next_task_id = 1
 
 def find_agent(agent_id):
     for a in agents:
@@ -36,10 +48,89 @@ def find_agent(agent_id):
             return a
     return None
 
-@app.get("/agents")
-def get_agents():
-    return agents
+def add_log(agent_id,message):
+    log.append({"time": time.strftime("%H:%M:%S"),"agent": agent_id,"message": message})
+    del log[:-50] # เก็บ log ล่าสุด 50 รายการ
 
+# ===== เชื่อมต่อ AI ที่รันในเครื่อง (Ollama) =====
+OLLAMA_URL = "http://localhost:11434/api/chat"
+OLLAMA_MODEL = "llama3.2:1b"   # ถ้าอยากลองโมเดลใหญ่ขึ้น เช่น "llama3.2:3b" แก้ตรงนี้ที่เดียว
+
+# บทบาทของแต่ละ agent (เป็นภาษาอังกฤษ เพราะโมเดลเล็กตอบอังกฤษได้ดีกว่าไทย)
+ROLE_PROMPTS = {
+    "pm": (
+        "You are the Planner of a small team. "
+        "Write exactly 3 numbered steps for the task. "
+        "Each step: at most 12 words. No introduction, no markdown."
+    ),
+    "researcher": (
+        "You are the Researcher of a small team. "
+        "Do not repeat the plan. Give 3 concrete facts, examples or options "
+        "that help carry out the plan. One per line starting with '-'. "
+        "At most 15 words per line. No markdown."
+    ),
+    "developer": (
+        "You are the Developer of a small team. "
+        "Do not repeat the team notes. Write the actual deliverable for the task "
+        "as a short draft of at most 80 words, using the plan and the research. No markdown."
+    ),
+    "qa": (
+        "You are the QA tester of a small team. "
+        "Do not repeat the team notes. Name exactly 2 risks in the draft, "
+        "and for each risk one way to check it. At most 60 words. No markdown."
+    ),
+}
+
+results = {}   # คำตอบเต็มของแต่ละ agent ในงานล่าสุด
+
+
+async def ask_model(system_prompt, user_text):
+    """ถามโมเดลใน Ollama แล้วคืนข้อความคำตอบ"""
+    async with httpx.AsyncClient(timeout=120) as client:
+        r = await client.post(OLLAMA_URL, json={
+            "model": OLLAMA_MODEL,
+            "stream": False,
+            "options": {"temperature": 0.4, "num_predict": 200},   # ตอบสั้นและนิ่งขึ้น
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_text},
+            ],
+        })
+        r.raise_for_status()
+        text = r.json()["message"]["content"].strip()
+        return text.replace("**", "")   # ตัดเครื่องหมายตัวหนาที่โมเดลชอบใส่
+
+
+async def run_workflow(text):
+    """ส่งงานต่อทีละคน: แต่ละ agent ถามโมเดล แล้วส่งคำตอบให้คนถัดไป"""
+    global busy
+    try:
+        results.clear()
+        for a in agents:
+            a["status"] = "idle"
+        add_log("system", f"New task:{text}")
+        notes = ""   # บันทึกของทีมที่สะสมมาจนถึงตอนนี้ (ทุกคนเห็นงานของคนก่อนหน้าทั้งหมด)
+        for agent_id, action in PIPELINE:
+            a = find_agent(agent_id)
+            a["status"] = "working"
+            add_log(agent_id, f"{action}...")
+            try:
+                prompt = f"Task: {text}"
+                if notes:
+                    prompt += f"\n\nTeam notes so far:\n{notes}"
+                answer = await ask_model(ROLE_PROMPTS[agent_id], prompt)
+            except Exception as e:
+                a["status"] = "error"
+                add_log(agent_id, f"error: {type(e).__name__}")
+                return   # หยุดงานนี้ (busy จะถูกปลดใน finally)
+            results[agent_id] = answer
+            notes += f"\n{a['name']}: {answer}\n"
+            await asyncio.sleep(1.5)   # ให้เห็นสถานะ working อย่างน้อยช่วงสั้นๆ
+            a["status"] = "idle"
+            add_log(agent_id, f"{action} done")
+        add_log("system", "task completed")
+    finally:
+        busy = False
 
 @app.post("/agents/{agent_id}/status/{new_status}")
 def set_status(agent_id: str, new_status: str):
@@ -51,6 +142,10 @@ def set_status(agent_id: str, new_status: str):
     a["status"] = new_status
     return a
 
+@app.get("/agents")
+def get_agents():
+    return agents
+
 
 @app.post("/agents/{agent_id}/next")
 def next_status(agent_id: str):
@@ -61,38 +156,28 @@ def next_status(agent_id: str):
     a["status"] = VALID_STATUS[(i + 1) % len(VALID_STATUS)]
     return a
 
+
+
+@app.post("/tasks")
+def create_task(text: str, background_tasks: BackgroundTasks):
+    global busy
+    if busy:
+        raise HTTPException(status_code=409, detail="agents are busy")
+    busy = True
+    background_tasks.add_task(run_workflow, text)
+    return {"started": True, "text": text}
+
+
+@app.get("/log")
+def get_log():
+    return log
+
+@app.get("/results")
+def get_results():
+    return results
+
+
 @app.get("/tasks")
 def get_tasks():
     return tasks
 
-@app.post("/tasks")
-def create_task(data: TaskCreate):
-
-    # ตรวจสอบว่ามี Agent ที่ได้รับมอบหมายจริงหรือไม่
-    a = find_agent(data.assigned_to)
-
-    if a is None:
-        raise HTTPException(
-            status_code=404,
-            detail="agent not found"
-        )
-
-    # ตรวจสอบสถานะงาน
-    if data.status not in VALID_TASK_STATUS:
-        raise HTTPException(
-            status_code=400,
-            detail="unknown task status"
-        )
-
-    # สร้าง Task ใหม่
-    task = {
-        "id": len(tasks) + 1,
-        "title": data.title,
-        "description": data.description,
-        "assigned_to": data.assigned_to,
-        "status": data.status
-    }
-
-    tasks.append(task)
-
-    return task

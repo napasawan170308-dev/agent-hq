@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
   <meta charset="UTF-8">
-  <title>AI Office V2.1"</title>
+  <title>AI Office V2.1</title>
   <style>
     
 body {
@@ -23,10 +23,97 @@ canvas {
     image-rendering: pixelated;
 }
 
+#task-panel {
+    position: fixed;
+    left: 16px;
+    bottom: 16px;
+    z-index: 10;
+    width: min(320px, calc(100vw - 32px));
+    box-sizing: border-box;
+    padding: 14px;
+    border: 3px solid #573923;
+    border-radius: 8px;
+    background: rgba(39, 29, 23, 0.96);
+    color: #fff0d6;
+    font-family: sans-serif;
+    box-shadow: 0 5px 18px rgba(0,0,0,.35);
+}
+#task-panel h3 { margin: 0 0 8px; color: #f2c28e; font-size: 15px; }
+#task-panel p { margin: 0 0 9px; color: #d8c2a8; font-size: 11px; }
+#task-form { display: flex; gap: 6px; }
+#task-input {
+    min-width: 0; flex: 1; padding: 9px;
+    border: 1px solid #9a704e; border-radius: 4px;
+    background: #fff0d6; color: #30251e;
+}
+#task-submit {
+    padding: 8px 10px; border: 1px solid #d6a36f;
+    border-radius: 4px; background: #9b6743;
+    color: #fff0d6; font-weight: bold; cursor: pointer;
+}
+#task-submit:disabled { opacity: .55; cursor: wait; }
+#task-feedback { min-height: 14px; margin-top: 8px; color: #c9e7b4; font-size: 11px; }
+
+#result-panel {
+    position: fixed;
+    right: 16px;
+    bottom: 16px;
+    z-index: 10;
+    width: min(340px, calc(100vw - 32px));
+    box-sizing: border-box;
+    border: 3px solid #573923;
+    border-radius: 8px;
+    background: rgba(39, 29, 23, 0.96);
+    color: #fff0d6;
+    font-family: sans-serif;
+    box-shadow: 0 5px 18px rgba(0,0,0,.35);
+}
+#result-header {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 10px 14px;
+}
+#result-header h3 { margin: 0; color: #f2c28e; font-size: 15px; }
+#result-toggle {
+    padding: 4px 9px; border: 1px solid #d6a36f; border-radius: 4px;
+    background: #9b6743; color: #fff0d6; font-size: 11px; cursor: pointer;
+}
+#result-body { max-height: 45vh; overflow-y: auto; padding: 0 14px 12px; }
+#result-body.hidden { display: none; }
+#result-note { margin-bottom: 8px; color: #d8c2a8; font-size: 11px; }
+.result-item { margin-bottom: 10px; }
+.result-item h4 { margin: 0 0 3px; font-size: 12px; }
+.result-item p, #result-list p.empty {
+    margin: 0; font-size: 12px; line-height: 1.45;
+    white-space: pre-wrap; color: #f3e5cf;
+}
+#result-list p.empty { color: #d8c2a8; }
+
   </style>
 </head>
 <body>
   <canvas id="office" width="800" height="500"></canvas>
+
+  <section id="task-panel" aria-label="Task Dashboard">
+    <h3>AGENT HQ — TASK DASHBOARD</h3>
+    <p>CEO: พิมพ์งานที่ต้องการให้ทีมดำเนินการ</p>
+    <form id="task-form">
+      <input id="task-input" type="text" maxlength="200"
+             placeholder="เช่น Research AI Tools" required />
+      <button id="task-submit" type="submit">ส่งงาน</button>
+    </form>
+    <div id="task-feedback" role="status">กำลังตรวจสอบการเชื่อมต่อ...</div>
+  </section>
+
+  <section id="result-panel" aria-label="Agent Output">
+    <div id="result-header">
+      <h3>AGENT OUTPUT</h3>
+      <button id="result-toggle" type="button">แสดง</button>
+    </div>
+    <div id="result-body" class="hidden">
+      <div id="result-note"></div>
+      <div id="result-list"></div>
+    </div>
+  </section>
 
   <script>
   const canvas = document.getElementById("office");
@@ -118,8 +205,9 @@ placeFurniture(10, 9, 3, 1, "S");
 // กำหนดขนาด Canvas
 canvas.width = COLS * TILE;
 canvas.height = ROWS * TILE;
-// ===== Pixel art sprite (กริด 12x16 พิกเซล) =====
-// H=ผม S=ผิว E=ตา T=เสื้อ P=กางเกง B=รองเท้า .=โปร่งใส
+
+    // ===== Pixel art sprite (กริด 12x16 พิกเซล) =====
+  // H=ผม S=ผิว E=ตา T=เสื้อ P=กางเกง B=รองเท้า .=โปร่งใส
   const headDown = [
     "...HHHHHH...",
     "..HHHHHHHH..",
@@ -164,7 +252,7 @@ canvas.height = ROWS * TILE;
     [".PPP....PPP.", ".PPP....PPP.", ".BBB....BBB."],
     ["...PPPPPP...", "...PPPPPP...", "...BBBBBB..."],
   ];
-  // สีเสื้อ (ทำให้ตัวละครแต่ละคนสีต่างกันได้)
+  // สร้างชุดสีจากสีเสื้อ (ทำให้ตัวละครแต่ละคนสีต่างกันได้)
   function makePalette(shirt, hair = "#3b2a1a") {
     return { H: hair, S: "#f1c27d", E: "#000000", T: shirt, P: "#1f2937", B: "#111827" };
   }
@@ -268,8 +356,71 @@ canvas.height = ROWS * TILE;
   // ===== เชื่อมต่อเซิร์ฟเวอร์ (FastAPI) =====
   const API = "http://127.0.0.1:8000";
   let serverOnline = false;
+  let logLines = [];   // บันทึกเหตุการณ์ 5 บรรทัดล่าสุด
 
- // ดึงสถานะจากเซิร์ฟเวอร์ แล้วอัปเดต agent ในเกม
+  // ===== AGENT OUTPUT: แสดงคำตอบของแต่ละ agent =====
+  const resultPanelBody = document.getElementById("result-body");
+  const resultToggle = document.getElementById("result-toggle");
+  const resultList = document.getElementById("result-list");
+  const resultNote = document.getElementById("result-note");
+  const RESULT_ORDER = ["pm", "researcher", "developer", "qa"];
+  let lastResultsKey = "";
+  let userToggledResults = false;
+
+  // คำตอบตัวอย่างสำหรับโหมด Demo (ตอนเซิร์ฟเวอร์ปิด ไม่ได้มาจาก AI)
+  const DEMO_RESULTS = {
+    pm: "1. Define the goal of the task.\n2. Split the work into small steps.\n3. Give each step to a teammate.",
+    researcher: "1. Collect the key facts about the topic.\n2. Compare the main options.\n3. Note what is still unknown.",
+    developer: "- Build the smallest working version first.\n- Add features one at a time.\n- Keep the code simple and commented.",
+    qa: "1. Check that the result matches the goal.\n2. Test with unusual inputs.",
+  };
+  const localResults = {};
+
+  function setResultsVisible(visible) {
+    if (visible) resultPanelBody.classList.remove("hidden");
+    else resultPanelBody.classList.add("hidden");
+    resultToggle.textContent = visible ? "ซ่อน" : "แสดง";
+  }
+
+  resultToggle.addEventListener("click", () => {
+    userToggledResults = true;
+    setResultsVisible(resultPanelBody.classList.contains("hidden"));
+  });
+
+  function renderResults(results) {
+    const key = JSON.stringify([results, serverOnline]);
+    if (key === lastResultsKey) return;   // ไม่เปลี่ยน ไม่ต้องวาดใหม่ (กันกล่องเลื่อนกลับ)
+    lastResultsKey = key;
+
+    resultList.textContent = "";
+    let count = 0;
+    for (const id of RESULT_ORDER) {
+      if (!results[id]) continue;
+      const a = agents.find((x) => x.id === id);
+      const item = document.createElement("div");
+      item.className = "result-item";
+      const title = document.createElement("h4");
+      title.textContent = a ? a.name : id;
+      title.style.color = a ? a.pal.T : "#fff0d6";
+      const body = document.createElement("p");
+      body.textContent = results[id];   // ใช้ textContent เพื่อไม่ให้ข้อความจากโมเดลกลายเป็น HTML
+      item.append(title, body);
+      resultList.append(item);
+      count++;
+    }
+    if (count === 0) {
+      const empty = document.createElement("p");
+      empty.className = "empty";
+      empty.textContent = "ยังไม่มีผลลัพธ์ — ส่งงานให้ทีมก่อน";
+      resultList.append(empty);
+    }
+    resultNote.textContent = (!serverOnline && count > 0)
+      ? "โหมด Demo: ข้อความตัวอย่าง ไม่ได้มาจาก AI" : "";
+    if (count > 0 && !userToggledResults) setResultsVisible(true);   // เปิดอัตโนมัติเมื่อมีผลลัพธ์แรก
+  }
+  renderResults({});
+
+  // ดึงสถานะจากเซิร์ฟเวอร์ แล้วอัปเดต agent ในเกม
   async function syncFromServer() {
     try {
       const res = await fetch(`${API}/agents`);
@@ -278,15 +429,19 @@ canvas.height = ROWS * TILE;
         const a = agents.find((x) => x.id === item.id);
         if (a) a.status = item.status;
       }
+      const logRes = await fetch(`${API}/log`);
+      logLines = (await logRes.json()).slice(-5);
       serverOnline = true;
+      const resultRes = await fetch(`${API}/results`);
+      renderResults(await resultRes.json());
     } catch (e) {
       serverOnline = false;
     }
-  } 
+  }
   syncFromServer();
   setInterval(syncFromServer, 1000);   // ถามเซิร์ฟเวอร์ทุก 1 วินาที
 
-  // สลับสถานะ: ออนไลน์ -> ให้เซิร์ฟเวอร์สลับ / ออฟไลน์ -> สลับในเกมเอง
+  // สลับสถานะ: ออนไลน์ -> ให้เซิร์ฟเวอร์สลับ / ออฟไลน์ -> สลับในเกมเอง (โหมด Demo)
   async function cycleStatus(a) {
     if (serverOnline) {
       try {
@@ -302,20 +457,105 @@ canvas.height = ROWS * TILE;
     a.status = order[(order.indexOf(a.status) + 1) % order.length];
   }
 
+  // ===== งาน (task) ที่ส่งต่อกันระหว่าง agent =====
+  const PIPELINE = [
+    ["pm", "วางแผนงาน"],
+    ["researcher", "ค้นคว้าข้อมูล"],
+    ["developer", "เขียนโค้ด"],
+    ["qa", "ตรวจสอบคุณภาพ"],
+  ];
+  let localBusy = false;
+
+  function addLocalLog(agent, message) {
+    const time = new Date().toLocaleTimeString("en-GB");
+    logLines = [...logLines, { time, agent, message }].slice(-5);
+  }
+
+  // ส่งงาน: ออนไลน์ -> ให้เซิร์ฟเวอร์ทำ / ออฟไลน์ -> จำลองในเกมเอง (โหมด Demo)
+  async function sendTask(text) {
+    if (serverOnline) {
+      try {
+        const res = await fetch(`${API}/tasks?text=${encodeURIComponent(text)}`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) {
+          addLocalLog("system", "Task rejected: " + (data.detail || `HTTP ${res.status}`));
+          return false;
+        }
+        return true;
+      } catch (e) {
+        serverOnline = false;
+      }
+    }
+    if (localBusy) return false;
+    localBusy = true;
+    for (const k of Object.keys(localResults)) delete localResults[k];
+    renderResults(localResults);
+    addLocalLog("system", "New task: " + text);
+    for (const [id, action] of PIPELINE) {
+      const a = agents.find((x) => x.id === id);
+      a.status = "working";
+      addLocalLog(id, action + "...");
+      await new Promise((r) => setTimeout(r, 4000));
+      a.status = "idle";
+      localResults[id] = DEMO_RESULTS[id];
+      renderResults(localResults);
+      addLocalLog(id, action + " done");
+    }
+    addLocalLog("system", "Task complete");
+    localBusy = false;
+    return true;
+  }
+
   const keys = {};
   window.addEventListener("keydown", (e) => {
+    if (e.target.tagName == "INPUT") return; // ไม่จับปุ่มขณะพิมพ์ในฟรอม
     const k = e.key.toLowerCase();
     keys[k] = true;
-    // กด 1-4 เพื่อสลับสถานะ agent
-        if (["1", "2", "3", "4"].includes(k)) {
-      const a = agents[Number(k) - 1];
-      const order = ["idle", "working", "error"];
-      a.status = order[(order.indexOf(a.status) + 1) % order.length];
+    // กด 1-4 เพื่อสลับสถานะ agent (ถามเซิร์ฟเวอร์ ถ้าออฟไลน์สลับในเกมเอง)
+    if (["1", "2", "3", "4"].includes(k)) {
+      cycleStatus(agents[Number(k) - 1]);
     }
+    // กด T เพื่อส่งงานทดลองให้ทีม
+    if (k === "t") sendTask("งานทดลอง");
   });
   window.addEventListener("keyup", (e) => keys[e.key.toLowerCase()] = false);
 
-  // ตรวจสอบว่าตำแหน่งนี้ชนกำแพง/โต๊ะไหม (ดูจาก 4 มุมของตัวละคร)
+  // ===== TASK DASHBOARD: รับคำสั่งจาก CEO =====
+  const taskForm = document.getElementById("task-form");
+  const taskInput = document.getElementById("task-input");
+  const taskSubmit = document.getElementById("task-submit");
+  const taskFeedback = document.getElementById("task-feedback");
+
+  taskForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const taskText = taskInput.value.trim();
+
+    if (!taskText) {
+      taskFeedback.textContent = "กรุณาพิมพ์ชื่องานก่อนส่ง";
+      return;
+    }
+
+    taskSubmit.disabled = true;
+    taskFeedback.textContent = "กำลังส่งงานให้ทีม...";
+
+    try {
+      const accepted = await sendTask(taskText);
+      if (!accepted) {
+        taskFeedback.textContent = "ส่งงานไม่สำเร็จหรือทีมกำลังติดงานอยู่ กรุณาดู Event Log";
+        return;
+      }
+      taskInput.value = "";
+      taskFeedback.textContent = serverOnline
+        ? "ส่งงานให้ Backend แล้ว — ติดตามความคืบหน้าได้ที่ Event Log"
+        : "กำลังทำงานใน Demo Mode — ดูความคืบหน้าได้ที่ Event Log";
+    } catch (error) {
+      taskFeedback.textContent = "ส่งงานไม่สำเร็จ: " + error.message;
+    } finally {
+      taskSubmit.disabled = false;
+    }
+  });
+
+  // เช็กว่าตำแหน่งนี้ชนกำแพง/โต๊ะไหม (ดูจาก 4 มุมของตัวละคร)
   function isBlocked(x, y, size) {
     const corners = [
       [x, y], [x + size - 1, y],
@@ -355,26 +595,7 @@ canvas.height = ROWS * TILE;
       player.frame = 0;
     }
   }
-  //ฟังก์ชันวาดตัวละคร
-  function drawCharacter(x, y, facing, shirt) {
-    // หัว
-    ctx.fillStyle = "#f1c27d";
-    ctx.fillRect(x + 6, y + 2, 12, 10);
-    // ผม (ตอนหันหลังเป็นผมเกือบทั้งหัว)
-    ctx.fillStyle = "#3b2a1a";
-    ctx.fillRect(x + 6, y + 2, 12, facing === "up" ? 8 : 4);
-    // ตา (ไม่มีตอนหันหลัง)
-    ctx.fillStyle = "black";
-    if (facing === "down") { ctx.fillRect(x + 9, y + 7, 2, 2); ctx.fillRect(x + 14, y + 7, 2, 2); }
-    if (facing === "left")  ctx.fillRect(x + 8, y + 7, 2, 2);
-    if (facing === "right") ctx.fillRect(x + 15, y + 7, 2, 2);
-    // ตัวและขา
-    ctx.fillStyle = shirt;
-    ctx.fillRect(x + 4, y + 12, 16, 8);
-    ctx.fillStyle = "#1f2937";
-    ctx.fillRect(x + 6, y + 20, 5, 4);
-    ctx.fillRect(x + 13, y + 20, 5, 4);
-  }
+
   // ===================================
   // AGENT HQ - PIXEL ART FLOOR
   // ===================================
@@ -584,12 +805,23 @@ for (const a of agents) {
   }
 
 // ===================================
+// EVENT LOG
+// ===================================
+ctx.fillStyle = "rgba(0,0,0,0.55)";
+ctx.fillRect(520, 294, 400, 84);
+ctx.textAlign = "left";
+ctx.font = "11px monospace";
+ctx.fillStyle = "#fff0d6";
+logLines.forEach((l, i) => ctx.fillText(`${l.time} ${l.agent}: ${l.message}`, 528, 310 + i * 14));
+
+// ===================================
 // DRAW CEO
 // ===================================
 
 drawPerson(
     player.x, player.y - 8, player.facing, playerPal, player.frame
 );
+
 // ป้ายเตือนเมื่อเซิร์ฟเวอร์ปิดอยู่
 if (!serverOnline) {
     ctx.fillStyle = "#ef4444";
