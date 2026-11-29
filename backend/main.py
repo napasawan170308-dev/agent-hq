@@ -1,5 +1,7 @@
 import asyncio
+import json
 import time
+from pathlib import Path, path
 
 import httpx
 
@@ -39,8 +41,46 @@ PIPELINE = [
 log = []
 busy = False
 
+# ===== ประวัติงาน (เก็บลงไฟล์ เพื่อให้อยู่ต่อหลังรีสตาร์ตเซิร์ฟเวอร์) =====
+DATA_FILE = Path(__file__).parent / "data.json"
+MAX_TASKS = 100        # เก็บงานล่าสุดไม่เกินจำนวนนี้
+MAX_TEXT_LENGTH = 500  # ความยาวข้อความงานสูงสุด
+
 tasks = []
 next_task_id = 1
+
+def save_data():
+    """บันทึกประวัติงานลงไฟล์ (ถ้าบันทึกไม่ได้ ไม่ให้เซิร์ฟเวอร์พัง)"""
+    try:
+        DATA_FILE.write_text(
+            json.dumps({"tasks": tasks}, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except OSError as e:
+        print("could not save data:", e)
+
+
+def load_data():
+    """โหลดประวัติงานจากไฟล์ตอนเปิดเซิร์ฟเวอร์ (ไม่มีไฟล์หรือไฟล์เสีย = เริ่มใหม่)"""
+    global next_task_id
+    tasks.clear()
+    try:
+        data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+        for t in data["tasks"]:
+            if t["status"] in ("todo", "in_progress"):
+                t["status"] = "failed"   # งานที่ค้างตอนเซิร์ฟเวอร์ปิด ถือว่าไม่สำเร็จ
+            t.setdefault("results", {})
+            tasks.append(t)
+    except Exception:
+        tasks.clear()
+    next_task_id = max([t["id"] for t in tasks], default=0) + 1
+
+
+def find_task(task_id):
+    for t in tasks:
+        if t["id"] == task_id:
+            return t
+    return None
 
 def find_agent(agent_id):
     for a in agents:
@@ -101,14 +141,16 @@ async def ask_model(system_prompt, user_text):
         return text.replace("**", "")   # ตัดเครื่องหมายตัวหนาที่โมเดลชอบใส่
 
 
-async def run_workflow(text):
+async def run_workflow(task_id, text):
     """ส่งงานต่อทีละคน: แต่ละ agent ถามโมเดล แล้วส่งคำตอบให้คนถัดไป"""
     global busy
+    task = find_task(task_id)
     try:
-        results.clear()
-        for a in agents:
-            a["status"] = "idle"
-        add_log("system", f"New task:{text}")
+       for a in agents:
+        a["status"] = "idle"
+        task["status"] = "in_progress"
+        save_data()
+        add_log("system", f"New task #{task_id}: {text}")
         notes = ""   # บันทึกของทีมที่สะสมมาจนถึงตอนนี้ (ทุกคนเห็นงานของคนก่อนหน้าทั้งหมด)
         for agent_id, action in PIPELINE:
             a = find_agent(agent_id)
@@ -122,15 +164,21 @@ async def run_workflow(text):
             except Exception as e:
                 a["status"] = "error"
                 add_log(agent_id, f"error: {type(e).__name__}")
-                return   # หยุดงานนี้ (busy จะถูกปลดใน finally)
-            results[agent_id] = answer
+                return   # หยุดงานนี้ (สถานะงานเป็น failed ใน finally)
+            task["results"][agent_id] = answer
+            save_data()
             notes += f"\n{a['name']}: {answer}\n"
             await asyncio.sleep(1.5)   # ให้เห็นสถานะ working อย่างน้อยช่วงสั้นๆ
             a["status"] = "idle"
             add_log(agent_id, f"{action} done")
+        task["status"] = "done"
         add_log("system", "task completed")
     finally:
+        if task is not None and task["status"] == "in_progress":
+            task["status"] = "failed"
+        save_data()
         busy = False
+
 
 @app.post("/agents/{agent_id}/status/{new_status}")
 def set_status(agent_id: str, new_status: str):
@@ -160,13 +208,28 @@ def next_status(agent_id: str):
 
 @app.post("/tasks")
 def create_task(text: str, background_tasks: BackgroundTasks):
-    global busy
+    global busy, next_task_id
+    text = text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="task text is empty")
+    if len(text) > MAX_TEXT_LENGTH:
+        raise HTTPException(status_code=400, detail="task text is too long")
     if busy:
         raise HTTPException(status_code=409, detail="agents are busy")
     busy = True
-    background_tasks.add_task(run_workflow, text)
-    return {"started": True, "text": text}
-
+    task = {
+        "id": next_task_id,
+        "text": text,
+        "status": "todo",
+        "created": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "results": {},
+    }
+    next_task_id += 1
+    tasks.append(task)
+    del tasks[:-MAX_TASKS]
+    save_data()
+    background_tasks.add_task(run_workflow, task["id"], text)
+    return {"started": True, "id": task["id"], "text": text}
 
 @app.get("/log")
 def get_log():
@@ -174,10 +237,21 @@ def get_log():
 
 @app.get("/results")
 def get_results():
-    return results
+    """คำตอบของงานล่าสุด"""
+    return tasks[-1]["results"] if tasks else {}
 
 
 @app.get("/tasks")
 def get_tasks():
-    return tasks
+    """รายการงานทั้งหมด (ไม่รวมคำตอบ เพื่อให้เบา)"""
+    return [{k: v for k, v in t.items() if k != "results"} for t in tasks]
 
+@app.get("/tasks/{task_id}")
+def get_task(task_id: int):
+    t = find_task(task_id)
+    if t is None:
+        raise HTTPException(status_code=404, detail="task not found")
+    return t
+
+
+load_data()

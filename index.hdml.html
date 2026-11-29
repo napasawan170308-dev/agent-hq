@@ -79,6 +79,11 @@ canvas {
 }
 #result-body { max-height: 45vh; overflow-y: auto; padding: 0 14px 12px; }
 #result-body.hidden { display: none; }
+#task-select {
+    width: 100%; box-sizing: border-box; margin-bottom: 10px; padding: 6px;
+    border: 1px solid #d6a36f; border-radius: 4px; background: #fff3e0;
+    color: #3b2a1a; font-size: 12px;
+}
 #result-note { margin-bottom: 8px; color: #d8c2a8; font-size: 11px; }
 .result-item { margin-bottom: 10px; }
 .result-item h4 { margin: 0 0 3px; font-size: 12px; }
@@ -110,6 +115,9 @@ canvas {
       <button id="result-toggle" type="button">แสดง</button>
     </div>
     <div id="result-body" class="hidden">
+      <select id="task-select" aria-label="เลือกงานที่ต้องการดูผลลัพธ์">
+        <option value="latest">งานล่าสุด</option>
+      </select>
       <div id="result-note"></div>
       <div id="result-list"></div>
     </div>
@@ -363,6 +371,40 @@ canvas.height = ROWS * TILE;
   const resultToggle = document.getElementById("result-toggle");
   const resultList = document.getElementById("result-list");
   const resultNote = document.getElementById("result-note");
+  const taskSelect = document.getElementById("task-select");
+  const TASK_STATUS_LABEL = { todo: "รอ", in_progress: "กำลังทำ", done: "เสร็จ", failed: "ล้มเหลว" };
+  let selectedTaskId = "latest";   // "latest" = ตามงานล่าสุดเสมอ
+  let taskListKey = "";
+
+  // สร้างรายการงานในช่องเลือก (เรียงใหม่สุดก่อน) ใช้ textContent เพื่อไม่ให้ข้อความงานกลายเป็น HTML
+  function renderTaskList(list) {
+    const key = JSON.stringify(list);
+    if (key === taskListKey) return;
+    taskListKey = key;
+    taskSelect.textContent = "";
+    const latest = document.createElement("option");
+    latest.value = "latest";
+    latest.textContent = "งานล่าสุด";
+    taskSelect.append(latest);
+    for (const t of [...list].reverse()) {
+      const o = document.createElement("option");
+      o.value = String(t.id);
+      const short = t.text.length > 28 ? t.text.slice(0, 28) + "…" : t.text;
+      o.textContent = `#${t.id} ${short} [${TASK_STATUS_LABEL[t.status] || t.status}]`;
+      taskSelect.append(o);
+    }
+    taskSelect.value = selectedTaskId;
+    if (taskSelect.value !== selectedTaskId) {   // งานที่เลือกไว้หายไปแล้ว (เช่นเกินจำนวนที่เก็บ)
+      selectedTaskId = "latest";
+      taskSelect.value = "latest";
+    }
+  }
+
+  taskSelect.addEventListener("change", () => {
+    selectedTaskId = taskSelect.value;
+    lastResultsKey = "";   // บังคับวาดผลลัพธ์ใหม่
+    syncFromServer();
+  });
   const RESULT_ORDER = ["pm", "researcher", "developer", "qa"];
   let lastResultsKey = "";
   let userToggledResults = false;
@@ -432,8 +474,12 @@ canvas.height = ROWS * TILE;
       const logRes = await fetch(`${API}/log`);
       logLines = (await logRes.json()).slice(-5);
       serverOnline = true;
-      const resultRes = await fetch(`${API}/results`);
-      renderResults(await resultRes.json());
+      const tasksRes = await fetch(`${API}/tasks`);
+      renderTaskList(await tasksRes.json());
+      const resultUrl = selectedTaskId === "latest" ? `${API}/results` : `${API}/tasks/${selectedTaskId}`;
+      const resultRes = await fetch(resultUrl);
+      const resultData = await resultRes.json();
+      renderResults(selectedTaskId === "latest" ? resultData : (resultData.results || {}));
     } catch (e) {
       serverOnline = false;
     }
@@ -508,7 +554,7 @@ canvas.height = ROWS * TILE;
 
   const keys = {};
   window.addEventListener("keydown", (e) => {
-    if (e.target.tagName == "INPUT") return; // ไม่จับปุ่มขณะพิมพ์ในฟรอม
+    if (["INPUT", "SELECT", "TEXTAREA"].includes(e.target.tagName)) return; // ไม่จับปุ่มเกมขณะพิมพ์หรือเลือกในฟอร์ม
     const k = e.key.toLowerCase();
     keys[k] = true;
     // กด 1-4 เพื่อสลับสถานะ agent (ถามเซิร์ฟเวอร์ ถ้าออฟไลน์สลับในเกมเอง)
