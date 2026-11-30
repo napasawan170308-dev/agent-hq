@@ -1,11 +1,11 @@
 import asyncio
 import json
 import time
-from pathlib import Path, path
+from pathlib import Path
 
 import httpx
 
-from fastapi import BackgroundTasks,FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 app = FastAPI(title="AGENT HQ")
@@ -20,7 +20,7 @@ app.add_middleware(
 )
 
 VALID_STATUS = ["idle", "working", "error"]
-VALID_TASK_STATUS = ["todo", "in_progress", "done"]
+VALID_TASK_STATUS = ["todo", "in_progress", "done", "failed"]
 
 agents = [
     {"id": "pm",         "name": "Planner",    "status": "idle"},
@@ -48,6 +48,7 @@ MAX_TEXT_LENGTH = 500  # ความยาวข้อความงานส�
 
 tasks = []
 next_task_id = 1
+
 
 def save_data():
     """บันทึกประวัติงานลงไฟล์ (ถ้าบันทึกไม่ได้ ไม่ให้เซิร์ฟเวอร์พัง)"""
@@ -81,6 +82,7 @@ def find_task(task_id):
         if t["id"] == task_id:
             return t
     return None
+
 
 def find_agent(agent_id):
     for a in agents:
@@ -121,8 +123,6 @@ ROLE_PROMPTS = {
     ),
 }
 
-results = {}   # คำตอบเต็มของแต่ละ agent ในงานล่าสุด
-
 
 async def ask_model(system_prompt, user_text):
     """ถามโมเดลใน Ollama แล้วคืนข้อความคำตอบ"""
@@ -146,8 +146,8 @@ async def run_workflow(task_id, text):
     global busy
     task = find_task(task_id)
     try:
-       for a in agents:
-        a["status"] = "idle"
+        for a in agents:
+            a["status"] = "idle"
         task["status"] = "in_progress"
         save_data()
         add_log("system", f"New task #{task_id}: {text}")
@@ -178,7 +178,6 @@ async def run_workflow(task_id, text):
             task["status"] = "failed"
         save_data()
         busy = False
-
 
 @app.post("/agents/{agent_id}/status/{new_status}")
 def set_status(agent_id: str, new_status: str):
@@ -231,6 +230,7 @@ def create_task(text: str, background_tasks: BackgroundTasks):
     background_tasks.add_task(run_workflow, task["id"], text)
     return {"started": True, "id": task["id"], "text": text}
 
+
 @app.get("/log")
 def get_log():
     return log
@@ -245,6 +245,7 @@ def get_results():
 def get_tasks():
     """รายการงานทั้งหมด (ไม่รวมคำตอบ เพื่อให้เบา)"""
     return [{k: v for k, v in t.items() if k != "results"} for t in tasks]
+
 
 @app.get("/tasks/{task_id}")
 def get_task(task_id: int):

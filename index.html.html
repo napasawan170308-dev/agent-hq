@@ -214,6 +214,78 @@ placeFurniture(10, 9, 3, 1, "S");
 canvas.width = COLS * TILE;
 canvas.height = ROWS * TILE;
 
+// ===================================
+// ภาพที่วาดเอง: โหลดจากโฟลเดอร์ assets (ถ้าไม่มีไฟล์ จะใช้ภาพที่วาดด้วยโค้ดแทน ไม่พัง)
+// ===================================
+const ASSET_FILES = {};
+for (const dir of ["down", "left", "right", "up"]) {
+  for (const f of ["stand", "a", "b"]) {
+    ASSET_FILES[`ceo_${dir}_${f}`] = `assets/characters/ceo_${dir}_${f}.png`;
+  }
+}
+for (const id of ["pm", "researcher", "developer", "qa"]) {
+  ASSET_FILES[`agent_${id}`] = `assets/characters/agent_${id}.png`;
+}
+ASSET_FILES.floor = "assets/tiles/floor.png";
+ASSET_FILES.wall = "assets/tiles/wall.png";
+ASSET_FILES.desk = "assets/furniture/desk.png";
+ASSET_FILES.monitor = "assets/furniture/monitor.png";
+ASSET_FILES.chair = "assets/furniture/chair.png";
+ASSET_FILES.sofa = "assets/furniture/sofa.png";
+
+const images = {};   // images[ชื่อ] จะมีค่าเมื่อโหลดสำเร็จเท่านั้น
+for (const [name, src] of Object.entries(ASSET_FILES)) {
+  const img = new Image();
+  img.onload = () => { images[name] = img; };
+  img.onerror = () => {};   // ไม่มีไฟล์นี้ ใช้ภาพวาดด้วยโค้ดแทน
+  img.src = src;
+}
+
+// ภาพทุกชิ้นวาดที่ขนาด 2 เท่าของช่องในเกม (1 ช่อง = 64x64) แล้วเกมซูม 2 เท่าให้พอดี 1:1
+const WORLD_W = COLS * TILE;
+const WORLD_H = ROWS * TILE;
+let zoomMode = "follow";   // "follow" = ซูม 2 เท่าตาม CEO, "overview" = เห็นทั้งออฟฟิศ (กดปุ่ม V สลับ)
+
+function getCamera() {
+  if (zoomMode === "overview") return { zoom: 1, x: 0, y: 0 };
+  const zoom = 2;
+  const viewW = canvas.width / zoom;
+  const viewH = canvas.height / zoom;
+  let x = player.x + player.size / 2 - viewW / 2;
+  let y = player.y + player.size / 2 - viewH / 2;
+  x = Math.max(0, Math.min(WORLD_W - viewW, x));
+  y = Math.max(0, Math.min(WORLD_H - viewH, y));
+  return { zoom, x, y };
+}
+
+// ตำแหน่งจอคอมบนโต๊ะ (หน่วยโลก 32 ต่อช่อง) และกรอบหน้าจอในภาพ monitor.png (พิกเซลของภาพ 64x64)
+// แก้ตัวเลขสองชุดนี้ให้ตรงกับภาพที่วาดจริง
+const MONITOR_POS = { x: 16, y: -2 };
+const MONITOR_SCREEN = { x: 16, y: 10, w: 32, h: 22 };
+
+const CEO_FRAME_NAMES = ["stand", "a", "b"];
+
+function drawCeo() {
+  const img = images[`ceo_${player.facing}_${CEO_FRAME_NAMES[player.frame]}`];
+  if (!img) {   // ยังไม่มีภาพ ใช้ตัวละครที่วาดด้วยโค้ด
+    drawPerson(player.x, player.y - 8, player.facing, playerPal, player.frame);
+    return;
+  }
+  // เงาใต้เท้า แล้ววางภาพให้เท้าอยู่ที่ขอบล่างของกล่องชน
+  ctx.fillStyle = "rgba(0, 0, 0, 0.25)";
+  ctx.fillRect(player.x + 3, player.y + 22, 18, 3);
+  ctx.drawImage(img, player.x + player.size / 2 - 16, player.y - 7, 32, 32);
+}
+
+function drawAgentSprite(a, cx, cy) {
+  const img = images[`agent_${a.id}`];
+  if (!img) {   // ยังไม่มีภาพ ใช้ตัวละครที่วาดด้วยโค้ด
+    drawPerson(cx - 12, cy, "up", a.pal);
+    return;
+  }
+  ctx.drawImage(img, cx - 16, cy, 32, 32);
+}
+
     // ===== Pixel art sprite (กริด 12x16 พิกเซล) =====
   // H=ผม S=ผิว E=ตา T=เสื้อ P=กางเกง B=รองเท้า .=โปร่งใส
   const headDown = [
@@ -563,6 +635,8 @@ canvas.height = ROWS * TILE;
     }
     // กด T เพื่อส่งงานทดลองให้ทีม
     if (k === "t") sendTask("งานทดลอง");
+    // กด V เพื่อสลับมุมมอง: ซูมตาม CEO / เห็นทั้งออฟฟิศ
+    if (k === "v") zoomMode = zoomMode === "follow" ? "overview" : "follow";
   });
   window.addEventListener("keyup", (e) => keys[e.key.toLowerCase()] = false);
 
@@ -635,7 +709,7 @@ canvas.height = ROWS * TILE;
         // จังหวะเดิน: ถ้ากำลังขยับ ให้สลับท่าขาทุก 8 เฟรม
     if (dx !== 0 || dy !== 0) {
       player.walkTimer++;
-      player.frame = Math.floor(player.walkTimer / 8) % 2 === 0 ? 1 : 2;
+      player.frame = [1, 0, 2, 0][Math.floor(player.walkTimer / 8) % 4];   // ก้าว a, ยืน, ก้าว b, ยืน
     } else {
       player.walkTimer = 0;
       player.frame = 0;
@@ -649,6 +723,10 @@ canvas.height = ROWS * TILE;
 function drawFloorTile(c, r) {
     const x = c * TILE;
     const y = r * TILE;
+    if (images.floor) {   // ใช้ภาพพื้นที่วาดเอง
+        ctx.drawImage(images.floor, x, y, TILE, TILE);
+        return;
+    }
     // ===================================
     // WOODEN FLOOR
     // ===================================
@@ -688,7 +766,15 @@ function drawFloorTile(c, r) {
 }
 
   function draw() {
- 
+
+// ===== กล้อง: ล้างจอ แล้วตั้งค่าซูมและตำแหน่ง =====
+ctx.setTransform(1, 0, 0, 1, 0, 0);
+ctx.fillStyle = "#1f1611";
+ctx.fillRect(0, 0, canvas.width, canvas.height);
+const cam = getCamera();
+ctx.setTransform(cam.zoom, 0, 0, cam.zoom, -cam.x * cam.zoom, -cam.y * cam.zoom);
+ctx.imageSmoothingEnabled = cam.zoom < 1.5;   // ซูม 2 เท่า = คม (ไม่เบลอ), มุมมองรวม = ย่อภาพให้นุ่ม
+
 // ===================================
 // DRAW OFFICE MAP V2
 // ===================================
@@ -699,6 +785,12 @@ for (let r = 0; r < ROWS; r++) {
         const t = map[r][c];
         const x = c * TILE;
         const y = r * TILE;
+
+        // ถ้ามีภาพที่วาดเอง ใช้ภาพนั้น (ไม่มีก็ตกไปใช้โค้ดวาดเดิมด้านล่าง)
+        if (t === "#" && images.wall) { ctx.drawImage(images.wall, x, y, TILE, TILE); continue; }
+        if (t === "D" && images.desk) { drawFloorTile(c, r); continue; }   // โต๊ะวาดทีหลังเป็นภาพเดียว 2x2 ช่อง
+        if (t === "C" && images.chair) { drawFloorTile(c, r); ctx.drawImage(images.chair, x, y, TILE, TILE); continue; }
+        if (t === "S" && images.sofa) { drawFloorTile(c, r); continue; }   // โซฟาวาดทีหลังเป็นภาพเดียว 3 ช่อง
 
         if (t === "#") {
 
@@ -794,6 +886,17 @@ for (let r = 0; r < ROWS; r++) {
     }
 }
 
+// โซฟา (ภาพเดียวกว้าง 3 ช่อง)
+if (images.sofa) {
+    for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+            if (map[r][c] === "S" && map[r][c - 1] !== "S") {
+                ctx.drawImage(images.sofa, c * TILE, r * TILE, TILE * 3, TILE);
+            }
+        }
+    }
+}
+
 // ===================================
 // DRAW AGENT WORKSTATIONS
 // ===================================
@@ -816,6 +919,16 @@ for (const a of agents) {
         screen = blink ? "#ef4444" : "#7f1d1d";
     }
 
+    if (images.desk) ctx.drawImage(images.desk, x, y, TILE * 2, TILE * 2);
+
+    if (images.monitor) {
+        // สีหน้าจอตามสถานะ วาดไว้ข้างหลัง แล้ววางภาพจอทับ (ตรงรูโปร่งใสของภาพจอจะเห็นสีนี้)
+        const mx = x + MONITOR_POS.x;
+        const my = y + MONITOR_POS.y;
+        ctx.fillStyle = screen;
+        ctx.fillRect(mx + MONITOR_SCREEN.x / 2, my + MONITOR_SCREEN.y / 2, MONITOR_SCREEN.w / 2, MONITOR_SCREEN.h / 2);
+        ctx.drawImage(images.monitor, mx, my, 32, 32);
+    } else {
     // ขาตั้งจอ
     ctx.fillStyle = "#573923";
     ctx.fillRect(x + 23, y + 19, 18, 5);
@@ -826,17 +939,13 @@ for (const a of agents) {
 
     ctx.fillStyle = screen;
     ctx.fillRect(x + 25, y + 6, 14, 10);
+    }
 
     // ตำแหน่งตัวละคร
     const cx = a.col * TILE + TILE / 2;
     const cy = a.row * TILE - 6;
 
-    drawPerson(
-        cx - 12,
-        cy,
-        "up",
-        a.pal
-    );
+    drawAgentSprite(a, cx, cy);
 
     // ชื่อ Agent
     ctx.textAlign = "center";
@@ -851,29 +960,32 @@ for (const a of agents) {
   }
 
 // ===================================
-// EVENT LOG
+// DRAW CEO
 // ===================================
+drawCeo();
+
+// ===================================
+// HUD: วาดบนหน้าจอ (ไม่ซูมตามกล้อง)
+// ===================================
+ctx.setTransform(1, 0, 0, 1, 0, 0);
+ctx.imageSmoothingEnabled = false;
+
+// กล่อง Event Log มุมขวาบน
 ctx.fillStyle = "rgba(0,0,0,0.55)";
-ctx.fillRect(520, 294, 400, 84);
+ctx.fillRect(canvas.width - 412, 10, 402, 84);
 ctx.textAlign = "left";
 ctx.font = "11px monospace";
 ctx.fillStyle = "#fff0d6";
-logLines.forEach((l, i) => ctx.fillText(`${l.time} ${l.agent}: ${l.message}`, 528, 310 + i * 14));
+logLines.forEach((l, i) => ctx.fillText(`${l.time} ${l.agent}: ${l.message}`, canvas.width - 404, 26 + i * 14));
 
-// ===================================
-// DRAW CEO
-// ===================================
-
-drawPerson(
-    player.x, player.y - 8, player.facing, playerPal, player.frame
-);
-
-// ป้ายเตือนเมื่อเซิร์ฟเวอร์ปิดอยู่
+// คำแนะนำปุ่ม และป้ายเตือนเมื่อเซิร์ฟเวอร์ปิดอยู่
+ctx.font = "12px sans-serif";
+ctx.fillStyle = "#fff0d6";
+ctx.fillText(zoomMode === "follow" ? "V = ดูทั้งออฟฟิศ" : "V = ซูมตามตัว", 12, 20);
 if (!serverOnline) {
     ctx.fillStyle = "#ef4444";
     ctx.font = "bold 14px sans-serif";
-    ctx.textAlign = "left";
-    ctx.fillText("Server offline (demo mode)", 44, 30);
+    ctx.fillText("Server offline (demo mode)", 12, 40);
 }
 }
   function loop() {
